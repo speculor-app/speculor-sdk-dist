@@ -25,9 +25,9 @@ Grab the bundle for your platform from the [**latest Release**](../../releases/l
 | Linux arm64   | `SpeculorSDK-<version>-Linux-aarch64.tar.gz` |
 
 Each bundle is **fully self-contained**: the SDK headers and libraries plus every
-dependency (OpenCV, FFmpeg, Eigen, libjpeg-turbo, Vulkan loader + headers,
-glslangValidator) and a standalone CMake package config. You need nothing beyond
-a C++20 compiler and CMake 3.24+ — no vcpkg, no system packages.
+dependency (OpenCV, FFmpeg, Eigen, libjpeg-turbo, Blend2D, Vulkan loader +
+headers, glslangValidator) and a standalone CMake package config. You need
+nothing beyond a C++20 compiler and CMake 3.24+ — no vcpkg, no system packages.
 
 The engine loads a plugin only when its ABI number (`SPC_ABI`) equals the
 engine's own, so build against the bundle that matches the application release
@@ -141,10 +141,11 @@ and control helpers.
 | **speculor_sdk** | Static library | The C++ conveniences a plugin links: node info builder, parameter and control helpers, table helpers, ring buffers |
 | **spclib** | Static library | Computer vision library (BGS, tracking, optical flow, video I/O) |
 | **spclib_http** | Static library | A small HTTP client (`spclib::http`) whose requests can be cancelled |
+| **speculor_draw** | Static library | Drawing on frames: shapes, text in three embedded typefaces, images and control panels, drawn by one compute pass on GPU frames or by Blend2D on CPU frames |
 | **speculor_gpu_plugin** | Static library | The Vulkan helpers a GPU plugin links (`spc_enable_gpu()`): pipeline base, dispatch, staging and barrier helpers, working on the device the host lends |
 | **speculor_gpu** | Shared library | The host side of the GPU helpers, for executables such as test runners |
 | **SDK headers** | Headers | The plugin boundary (`plugin.h`) and the C++ conveniences (`include/speculor/`) |
-| **Shared plugin headers** | Headers | Plugin-side utilities (`include/speculor_common/`): GPU helpers, the shared clock, the OpenCV bridge, on-frame UI controls, map tiles, the test harness |
+| **Shared plugin headers** | Headers | Plugin-side utilities (`include/speculor_common/`): GPU helpers, the shared clock, the OpenCV bridge, drawing and control panels (`draw/`), map tiles, the test harness |
 | **CMake helpers** | Build tools | `spc_add_plugin()`, `spc_add_plugin_test()`, `spc_enable_gpu()`, `spc_add_gpu_shaders()`, `embed_spirv.cmake` |
 | **glslangValidator** | Tool | GLSL to SPIR-V compiler for GPU plugin shaders |
 

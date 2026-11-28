@@ -2,7 +2,7 @@
 
 A Speculor plugin is a shared library (`.dll` / `.so`) that exports one C object, `spc_plugin`. The host finds plugins in its plugin directory at run time, so a plugin is built on its own and dropped in.
 
-This guide describes SDK 0.59.0, whose plugin ABI number is `SPC_ABI` 59. You need:
+This guide describes SDK 0.61.0, whose plugin ABI number is `SPC_ABI` 59. You need:
 
 - A C++20 compiler (MSVC 19.30+, GCC 12+, Clang 15+) for the SDK's C++ conveniences, or a C11 compiler for a plugin written against the C header alone.
 - CMake 3.24+.
@@ -989,6 +989,92 @@ endif()
 
 ---
 
+## Drawing on Frames
+
+A plugin that draws on a frame (boxes, labels, a map, a control panel) writes what it draws once, into a `spc::draw::DrawList` (`draw/draw_list.h`), and draws that list on whichever path the node runs:
+
+| Path | Drawer | What it does |
+|---|---|---|
+| `record_gpu` | `GpuDrawer` (`draw/gpu_drawer.h`) | One compute pass, recorded into the engine's command buffer, writes every output pixel from the input frame and the list. The frame stays on the GPU |
+| `process()` | `CpuDrawer` (`draw/cpu_drawer.h`) | Blend2D draws the list on the CPU frame, in place |
+
+Both are in `SpeculorSDK::speculor_draw`, a static library linked into the plugin. `GpuDrawer` needs the GPU helpers as well:
+
+```cmake
+spc_add_plugin(my_overlay SOURCES my_overlay_plugin.cpp)
+target_link_libraries(my_overlay PRIVATE SpeculorSDK::speculor_draw)
+spc_enable_gpu(my_overlay)    # GpuDrawer, under SPC_HAS_VULKAN
+```
+
+### The list
+
+Coordinates are output pixels, (0,0) being the top-left corner of the top-left pixel, and a later command draws over an earlier one. A node keeps one list, and clears and fills it again each frame on its own thread.
+
+| Call | Draws |
+|---|---|
+| `fill_rect`, `stroke_rect` | A rectangle; the stroke is centred on its edges |
+| `line` | A line with round caps |
+| `fill_circle`, `stroke_circle` | A circle |
+| `fill_polygon` | 3 points or more, concave or not, filled by the nonzero rule |
+| `text` | UTF-8 text on a baseline, in a `TextStyle`: font, bold, size in pixels per em, colour, outline and shadow |
+| `input_image` | A rectangle of the input frame, scaled into the output |
+| `image` | A rectangle of an `Image`, scaled and blended by its alpha |
+
+`spc::draw::measure_text(utf8, style)` gives a string's width, ascent and descent, on any thread. On the GPU a polygon costs its point count at every pixel of its bounds, so a large or detailed one is better drawn once into an `Image`.
+
+### Fonts
+
+Three families are embedded, each in regular and bold: Inter, Noto Sans and Roboto (`spc::draw::Font`). `spc::draw::font_names()` gives their names in that order, as the options of a Font parameter:
+
+```cpp
+.enum_param("font", "Font", {"Inter", "Noto Sans", "Roboto"}, 0)
+```
+
+### Images
+
+`spc::draw::Image` (`draw/image.h`) holds pixels a plugin keeps across frames: icons, flags, map tiles, a layer that changes only now and then. `assign` copies GRAY8, RGB24, BGR24 or RGBA32 pixels into it, and `CpuDrawer::draw(image, list)` draws a list onto it, on either path. `GpuDrawer` uploads an image the first frame a list draws it, and again after each change, so an image that stays the same costs no upload. An image must outlive the drawing of every list that names it.
+
+### On each path
+
+`GpuDrawer` is part of the plugin's GPU side: made in `start()`, destroyed in `stop()`. It reads GRAY8, RGB24, BGR24 and RGBA32 inputs. It writes RGB24 for a GRAY8 input and the input's own format otherwise (`output_format`), padding each output row to whole 4-pixel blocks (`output_stride`). `CpuDrawer` draws on RGB24, BGR24 and RGBA32 frames.
+
+```cpp
+// start()
+s->vk = spc::gpu::context_from_host(host);
+s->gpu_ready = s->vk && s->gpu_drawer.init(*s->vk);
+
+// record_gpu(): the list, then one pass from a GPU-resident input to this frame's ring slot;
+// the output frame takes the slot's gpu_handle, as in record_gpu above
+fill_list(s, in->width, in->height);    // the plugin's own: clears s->list and adds this frame's commands
+const uint32_t format = spc::draw::GpuDrawer::output_format(in->format);
+const uint32_t stride = spc::draw::GpuDrawer::output_stride(in->width, format);
+const uint64_t size = uint64_t(stride) * in->height;
+SpcGpuEdgeBuffer slot = spc::acquire_ringed_output(pass, 0, in->width, in->height, stride, format, size, size);
+const spc::gpu::HostBuffer in_buf = spc::gpu::buffer_from_host(host, in->gpu_handle);
+const uint32_t in_stride = in_buf.stride ? in_buf.stride : in->stride;    // a GPU producer may pad its rows
+const spc::draw::GpuFrame src{in_buf.buffer, in->width, in->height, in_stride, static_cast<uint32_t>(in->format)};
+const spc::draw::GpuFrame dst{static_cast<VkBuffer>(slot.device_buffer), in->width, in->height, stride, format};
+if (!s->gpu_drawer.record(*s->vk, pass, src, dst, s->list)) return SPC_FAILED;
+
+// process(): the same list, on the output frame, which holds a copy of the input
+fill_list(s, out->width, out->height);
+s->cpu_drawer.draw(out->data, out->width, out->height, out->stride, out->format, s->list);
+```
+
+`record` also takes a `Placement`, which scales the input into part of the output, and a background colour for the pixels the input does not cover. A plugin with no input frame (a map, a panel) passes an empty `GpuFrame` (`{}`), and its list draws on the background colour. A CPU-fed input goes through `acquire_ringed_upload` first. An input is read in 4-byte words: round the size of a buffer you allocate for one up to a multiple of 4, or drivers that check each read (Mali) read its last pixel as black when `stride * height` is not one.
+
+### A control panel
+
+`spc::draw::Panel` (`draw/panel.h`) lays out buttons, toggles, combo boxes, spinners, cards, a frequency display and a signal bar into a list, and turns clicks and keys into parameter edits, so a control panel draws on GPU and CPU frames alike:
+
+- Each frame: `begin_frame(list, width, height, font)`, the widgets, then `end_frame()`. A widget returns true for a click on it, or a change to its parameter, since the frame before.
+- `ui_input` hands each input to `handle_event`.
+- `emit_changes` gives the parameters edited on the panel since the last call, each with its new value, for the plugin to apply or send on as control messages.
+
+Its colours are a `spc::draw::Theme`, and its hit testing is in `spc_ui_hit.h`.
+
+---
+
 ## Two-Phase Shutdown
 
 A plugin can block in `process()` on I/O that only an outside event ends: a stalled network stream, a socket with no data, an HTTP request to a server that does not answer. The engine stops a node in two phases so that such a plugin can be stopped in bounded time, and so that teardown never races a step:
@@ -1113,6 +1199,7 @@ cmake --build build
 ```cmake
 target_link_libraries(my_plugin PRIVATE SpeculorSDK::spclib)        # vision: BGS, blobs, flow, tracking, video I/O
 target_link_libraries(my_plugin PRIVATE SpeculorSDK::spclib_http)   # spclib::http
+target_link_libraries(my_plugin PRIVATE SpeculorSDK::speculor_draw) # drawing on CPU and GPU frames
 target_link_libraries(my_plugin PRIVATE ${OpenCV_LIBS})             # the bundled OpenCV
 target_include_directories(my_plugin SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS})
 ```
@@ -1239,7 +1326,8 @@ The bundle ships these in `include/speculor_common/`; `spc_add_plugin()` puts th
 | `gpu/gpu_failure_tracker.h` | A default policy for GPU failures |
 | `spc_clock.h` | `spc::clock::now_utc_ns` / `now_mono_ns` / `get_time` / `discipline`, over the host's clock functions |
 | `spc_map_tiles.h` | Web-Mercator map tiles: projection, a memory and disk cache, and `spc::map::DownloadQueue` (needs OpenCV and `SpeculorSDK::spclib_http`) |
-| `spc_ui_panel.h`, `spc_ui_hit.h`, `spc_ui_text.h`, `spc_ui_theme.h` | Controls drawn on video frames (buttons, toggles, sliders, dropdowns), their hit testing, outlined text and theme |
+| `draw/draw_list.h`, `draw/cpu_drawer.h`, `draw/gpu_drawer.h`, `draw/image.h` | Shapes, text and images drawn on CPU or GPU frames (`SpeculorSDK::speculor_draw`, [Drawing on Frames](#drawing-on-frames)) |
+| `draw/panel.h`, `spc_ui_hit.h` | A control panel drawn into a draw list (`spc::draw::Panel`), and its hit testing |
 | `fps_meter.h` | Delivered frame rate over a sliding window |
 | `recording_helpers.h`, `metadata_helpers.h` | File naming for recorders, and JSON metadata as container tags |
 | `pocketfft_hdronly.h` | A header-only FFT |

@@ -31,6 +31,13 @@ third-party components and does not need to reproduce these notices.
 | glslang | recent | BSD 3-Clause / Apache License 2.0 (mixed) | BSD-3-Clause AND Apache-2.0 |
 | oneTBB | recent | Apache License 2.0 | Apache-2.0 |
 | nlohmann/json | 3.11.3 | MIT License | MIT |
+| Blend2D | 0.21.3 | zlib License | Zlib |
+| AsmJit | 1.22.0 | zlib License | Zlib |
+| Inter | 4.x (google/fonts) | SIL Open Font License 1.1 | OFL-1.1 |
+| Noto Sans | 2.x (google/fonts) | SIL Open Font License 1.1 | OFL-1.1 |
+| Roboto | 3.x (google/fonts) | SIL Open Font License 1.1 | OFL-1.1 |
+
+The three fonts are embedded, subset, in `speculor_draw`.
 
 Each component is identified above by its SPDX license identifier. The full
 license text for every component is distributed inside the corresponding
