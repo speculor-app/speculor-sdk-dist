@@ -42,10 +42,11 @@ ship with it, in `share/licenses/speculor_draw/`.
 
 Each component is identified above by its SPDX license identifier. The texts
 that follow are those these components ask a binary distribution to carry.
-The three fonts' license texts ship as files, in `share/licenses/speculor_draw/`,
-and OpenCV's notices for the code it bundles in `share/licenses/opencv5/`. For
-any other component's full license text, see its upstream project or contact
-<contact@speculor.app>.
+Some ship as files: the three fonts' license texts in
+`share/licenses/speculor_draw/`, glslang's, for the `glslangValidator` in
+`tools/`, in `share/licenses/glslang/`, and OpenCV's notices for the code it
+bundles in `share/licenses/opencv5/`. For any other component's full license
+text, see its upstream project or contact <contact@speculor.app>.
 
 ## libjpeg-turbo
 
