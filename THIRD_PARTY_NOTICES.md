@@ -37,7 +37,8 @@ third-party components and does not need to reproduce these notices.
 | Noto Sans | 2.x (google/fonts) | SIL Open Font License 1.1 | OFL-1.1 |
 | Roboto | 3.x (google/fonts) | SIL Open Font License 1.1 | OFL-1.1 |
 
-The three fonts are embedded, subset, in `speculor_draw`.
+The three fonts are embedded, subset, in `speculor_draw`; their license texts
+ship with it, in `share/licenses/speculor_draw/`.
 
 Each component is identified above by its SPDX license identifier. The full
 license text for every component is distributed inside the corresponding
