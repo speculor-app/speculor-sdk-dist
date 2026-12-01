@@ -285,7 +285,8 @@ Copyright © 2026 Fabio Barros. See [`LICENSE`](LICENSE) for the full grant and
 restrictions.
 
 The bundle ships an **LGPL-only** edition of FFmpeg (no `--enable-gpl`, no x264 /
-x265, no `--enable-nonfree`). All bundled third-party dependencies are LGPL or
+x265, no `--enable-nonfree`); on Linux arm64 it is LGPL-3.0 or later, since its
+Rockchip decoders need `--enable-version3`. All bundled third-party dependencies are LGPL or
 permissive; full attribution is in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 Security policy: [`SECURITY.md`](SECURITY.md).
