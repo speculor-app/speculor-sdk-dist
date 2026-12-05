@@ -2,7 +2,7 @@
 
 A Speculor plugin is a shared library (`.dll` / `.so`) that exports one C object, `spc_plugin`. The host finds plugins in its plugin directory at run time, so a plugin is built on its own and dropped in.
 
-This guide describes SDK 0.61.0, whose plugin ABI number is `SPC_ABI` 59. You need:
+This guide describes SDK 1.0.0, whose plugin ABI number is `SPC_ABI` 1. A plugin built with it loads in Speculor 0.32.0 and later. You need:
 
 - A C++20 compiler (MSVC 19.30+, GCC 12+, Clang 15+) for the SDK's C++ conveniences, or a C11 compiler for a plugin written against the C header alone.
 - CMake 3.24+.
@@ -130,7 +130,8 @@ What each part does:
 
 - **One header.** `speculor/plugin.h` declares everything that crosses between the engine and a plugin, in C11, with no other include than `stdint.h`. Everything else in the SDK (the builder, the macros, the table and GPU helpers) is compiled into your plugin and never crosses.
 - **One object.** A plugin library exports `SpcPlugin spc_plugin`: a table of slots, the functions the engine calls.
-- **One number.** The first field of `spc_plugin` is `abi`. The engine reads it before anything else and loads the plugin only when it equals its own `SPC_ABI`. Any change to the header that a plugin could notice changes the number, so build against the SDK bundle that matches the application release you target. `SPC_SDK_VERSION` (`speculor/version.h`) versions the C++ conveniences and the bundle; it does not decide whether a plugin loads.
+- **One number.** The first field of `spc_plugin` is `abi`. The engine reads it before anything else and loads the plugin only when it equals its own `SPC_ABI`. Any change to the header that a plugin could notice changes the number, so build against the SDK bundle that matches the application release you target. The number restarted at 1 with SDK 1.0.0: a plugin built against an earlier bundle holds that bundle's number and is refused. `SPC_SDK_VERSION` (`speculor/version.h`) versions the C++ conveniences and the bundle; it does not decide whether a plugin loads.
+- **Nothing unwinds across it.** A slot returns to the engine, and a host function returns to the plugin. Catch your own exceptions, and in Rust your own panics, before a slot returns. The engine may contain one that escapes, as it may a fault ([Health and the Watchdog](#health-and-the-watchdog)), but a plugin cannot count on it.
 - **Strings and arrays by pointer.** Every string is nul-terminated `const char*`; those of the node info are never null (`""` when there is nothing to say). Every array comes with its count. Whoever makes a string or an array owns it, and each stays within the limits the header names.
 - **Stable numbers.** `SpcDataType` values are stored in projects and sessions, and the order of `SpcLicenseTier` is the licence gate. Neither is ever renumbered.
 
@@ -546,7 +547,7 @@ typedef struct {
 } SpcFrame;
 ```
 
-A filter writes its output into a frame from the engine's pool, which is published without a copy. When no pool frame can be had, a frame of the plugin's own still works, at the cost of a copy:
+A filter writes its output into a frame from the engine's pool, which is published without a copy. When no pool frame can be had, a frame of the plugin's own still works in `process()`, at the cost of a copy. `record_gpu` is stricter ([GPU Plugins](#gpu-plugins)):
 
 ```cpp
 static int process(SpcPluginInstance* instance, SpcStep* step)
@@ -900,6 +901,7 @@ For a RECORDED node that is on its GPU path, the engine calls `record_gpu` inste
 - **Outputs come from the engine's ring.** `spc::acquire_ringed_output(pass, port, width, height, stride, format, device_size, staging_size)` gives this frame's slot: point the output binding at `device_buffer`, and set the output frame's `gpu_handle` to the slot's `gpu_handle`, with `SPC_GPU_FLAG_RESIDENT`. When a CPU node reads that output, the engine copies `device_buffer` into the slot's `staging_buffer` in the same submit; `staging_buffer` is null otherwise. The plugin records no download of its own.
 - **A CPU-fed input** goes through `spc::acquire_ringed_upload(pass, port, device_size, staging_size)`: copy the CPU frame into `staging_mapped`, then record the upload into `device_buffer`.
 - **A GPU-resident input** is read where it is: `spc::gpu::buffer_from_host(host, frame->gpu_handle)` gives the buffer behind its handle.
+- **Put out only frames the host lent**: one from `host->frame` or `host->gpu_frame`, or an input passed on. The engine hands a frame on once the GPU has finished the step, which can be after the node's next `record_gpu`, so a frame of the plugin's own would be read after the plugin had reused it. With no frame to be had, return `SPC_SKIP`. An OWN_SUBMIT node is held to it too.
 - **Returns.** A non-zero result cancels the frame for the whole chain, and three in a row move the node to its `process()` path for the rest of the run. `SPC_SKIP` (no frame this time: a stream stall, an exposure in flight) cancels the frame without counting.
 
 ```cpp
