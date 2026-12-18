@@ -2,7 +2,7 @@
 
 A Speculor plugin is a shared library (`.dll` / `.so`) that exports one C object, `spc_plugin`. The host finds plugins in its plugin directory at run time, so a plugin is built on its own and dropped in.
 
-This guide describes SDK 1.0.0, whose plugin ABI number is `SPC_ABI` 1. A plugin built with it loads in Speculor 0.32.0 and later. You need:
+This guide describes SDK 1.2.0, whose plugin ABI number is `SPC_ABI` 1. A plugin built with it loads in Speculor 0.32.0 and later. You need:
 
 - A C++20 compiler (MSVC 19.30+, GCC 12+, Clang 15+) for the SDK's C++ conveniences, or a C11 compiler for a plugin written against the C header alone.
 - CMake 3.24+.
@@ -500,7 +500,7 @@ typedef struct {
 
 - **Inputs** are the host's, borrowed for the call. An input with nothing this step is `SPC_DATA_NONE`; check `type` before use. A signal input's slot is always `SPC_DATA_NONE`: its blocks are taken from the host ([Signals](#signals)).
 - **Outputs** arrive as `SPC_DATA_NONE`. The plugin sets the type and the datum of each output it produces; an output left `SPC_DATA_NONE` emits nothing. `consumers` on an output is `SPC_PORT_CONSUMERS_NONE` when nothing reads the port this step, so a plugin can skip costly work such as a debug view.
-- **Every datum carries a timestamp and a sequence.** `timestamp_ns` is disciplined UTC on the engine's one clock ([The Clock](#the-clock)). `sequence` is the sequence of what the datum was made from, so data of different kinds can be matched. A filter copies both from its input. A datum left with 0 in either is stamped by the engine as it publishes it: the clock's time, and the sequence of the input the node is processing.
+- **Every datum carries a timestamp and a sequence.** `timestamp_ns` is disciplined UTC on the engine's one clock ([The Clock](#the-clock)). `sequence` is the sequence of what the datum was made from, so data of different kinds can be matched. A filter copies both from its input. A datum left with 0 in either is stamped by the engine as it publishes it: the clock's time, and the sequence of the input the node is processing, or, when it has none, the node's own count from 1. A sequence of 0 is therefore unset, and a plugin that numbers its outputs itself starts at 1.
 
 | Result | Value | Meaning |
 |---|---|---|
@@ -1225,7 +1225,7 @@ The bundle ships a test harness in `include/speculor_common/testing/`. It loads 
 - **The export**: `abi` equals the harness's `SPC_ABI`, and `info`, `start` and `stop` are set.
 - **The node info**: no null string, counts within the limits, port and parameter ids unique and not empty, field ids that fit, defaults inside their own ranges, a GPU use that has its `record_gpu` (`descriptor.gpu_records`), and the `.listed()` flag matching `list_options` (`options.listed_match`).
 - **The lifecycle, on the engine's threads**: `start()` and `stop()` on an engine thread, twice in a row; `process()` on a node thread with a blank datum of each input's type; `interrupt()` from a third thread during a step, after which the step returns; a restart; each parameter set to its own default; `param_rules`; an empty block on each signal input; a few UI inputs; `list_options` with refresh on a thread of its own. A call that does not return within 30 s fails.
-- **Outputs**: a table output comes from `host->table()` (`output.table_is_lent`).
+- **Outputs**: a table output comes from `host->table()` (`output.table_is_lent`), and no step's data are numbered below the step before's, or the same as it when the engine gave either number (`output.sequence_order`).
 - **Threads**: the rule for each of the 24 host functions (`threads.*`). The host notes the thread every call comes from, so a `frame()` in `start()` or a `log()` from a thread of the plugin's own after `stop()` fails.
 
 A runner takes the plugin's path:
