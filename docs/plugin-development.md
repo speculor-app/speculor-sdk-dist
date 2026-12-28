@@ -2,11 +2,11 @@
 
 A Speculor plugin is a shared library (`.dll` / `.so`) that exports one C object, `spc_plugin`. The host finds plugins in its plugin directory at run time, so a plugin is built on its own and dropped in.
 
-This guide describes SDK 1.2.0, whose plugin ABI number is `SPC_ABI` 1. A plugin built with it loads in Speculor 0.32.0 and later. You need:
+This guide describes SDK 2.0.0, whose plugin ABI number is `SPC_ABI` 2. A plugin built with it loads in the Speculor releases after 0.33.0. For Speculor 0.32.0 and 0.33.0, build with [SDK 1.2.0](https://github.com/speculor-app/speculor-sdk-dist/releases/tag/v1.2.0), whose number is 1; this guide holds for it too, except `spc::sync_timeline`, which came with 2.0.0. You need:
 
-- A C++20 compiler (MSVC 19.30+, GCC 12+, Clang 15+) for the SDK's C++ conveniences, or a C11 compiler for a plugin written against the C header alone.
-- CMake 3.24+.
-- An extracted **Speculor SDK bundle** from the [Releases](https://github.com/speculor-app/speculor-sdk-dist/releases/latest) page. It holds the headers, the prebuilt libraries, every dependency and a CMake package config. Nothing else is needed.
+- A C++20 compiler (MSVC 19.30+, GCC 13+, Clang 15+) for the SDK's C++ conveniences, or a C11 compiler for a plugin written against the C header alone.
+- CMake 3.24+, and Ninja, which the commands here use.
+- An extracted **Speculor SDK bundle** from the [Releases](https://github.com/speculor-app/speculor-sdk-dist/releases/latest) page. It holds the headers, the prebuilt libraries, every dependency and a CMake package config. Nothing else is needed, except on Linux: a plugin that links `SpeculorSDK::spclib` also needs `libva-dev` and `libdrm-dev`, and one that links `SpeculorSDK::spclib_http` needs `libcurl4-openssl-dev`.
 
 Header paths in this guide are relative to the bundle's include directories: `speculor/...` for the SDK headers (`include/speculor/`), and unprefixed paths such as `gpu/gpu_host.h`, `cv_helpers.h` or `testing/conformance.h` for the shared plugin headers (`include/speculor_common/`), which `spc_add_plugin()` puts on your include path.
 
@@ -18,7 +18,7 @@ The [speculor-plugin-examples](https://github.com/speculor-app/speculor-plugin-e
 
 A plugin that outputs a constant scalar, set by its one parameter:
 
-**`scalar_source_plugin.cpp`**
+**`my_scalar_source_plugin.cpp`**
 
 ```cpp
 #include <speculor/plugin.h>          // the boundary: every type and call that crosses it
@@ -35,7 +35,7 @@ enum Param : uint32_t {
 // SPC_PLUGIN_DESCRIPTOR defines info(), which builds the node info on its
 // first call and keeps it while the library is loaded.
 SPC_PLUGIN_DESCRIPTOR(
-    spc::DescriptorBuilder("scalar_source", "Scalar Source", "Sources/General")
+    spc::DescriptorBuilder("my_scalar_source", "My Scalar Source", "Sources/General")
         .run_on_change()
         .author("You").version("0.1.0")
         .help("Outputs a constant scalar value")
@@ -95,7 +95,7 @@ SPC_EXPORT_PLUGIN(
 
 ```cmake
 cmake_minimum_required(VERSION 3.24)
-project(scalar_source LANGUAGES CXX)
+project(my_scalar_source LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -103,15 +103,16 @@ find_package(SpeculorSDK REQUIRED)
 include(PluginHelpers)      # spc_add_plugin(), spc_add_plugin_test(), spc_enable_gpu()
 include(CompilerWarnings)   # spc_set_warnings(), which spc_add_plugin() calls
 
-spc_add_plugin(scalar_source SOURCES scalar_source_plugin.cpp)
+set(SPC_PLUGIN_OUTPUT_DIR "${CMAKE_BINARY_DIR}/plugins")   # where spc_add_plugin() puts the library
+spc_add_plugin(my_scalar_source SOURCES my_scalar_source_plugin.cpp)
 ```
 
 ```bash
-cmake -B build -G Ninja -DCMAKE_PREFIX_PATH=/path/to/SpeculorSDK-<version>-<os>-<arch>
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/SpeculorSDK-<version>-<os>-<arch>
 cmake --build build
 ```
 
-Copy the built `scalar_source.dll` / `scalar_source.so` into the application's plugin directory.
+Copy `my_scalar_source.dll` / `my_scalar_source.so` from `build/plugins/` into the application's plugin directory. The engine loads one plugin per id, so give yours an id that no plugin of Speculor's has.
 
 What each part does:
 
@@ -130,7 +131,7 @@ What each part does:
 
 - **One header.** `speculor/plugin.h` declares everything that crosses between the engine and a plugin, in C11, with no other include than `stdint.h`. Everything else in the SDK (the builder, the macros, the table and GPU helpers) is compiled into your plugin and never crosses.
 - **One object.** A plugin library exports `SpcPlugin spc_plugin`: a table of slots, the functions the engine calls.
-- **One number.** The first field of `spc_plugin` is `abi`. The engine reads it before anything else and loads the plugin only when it equals its own `SPC_ABI`. Any change to the header that a plugin could notice changes the number, so build against the SDK bundle that matches the application release you target. The number restarted at 1 with SDK 1.0.0: a plugin built against an earlier bundle holds that bundle's number and is refused. `SPC_SDK_VERSION` (`speculor/version.h`) versions the C++ conveniences and the bundle; it does not decide whether a plugin loads.
+- **One number.** The first field of `spc_plugin` is `abi`. The engine reads it before anything else and loads the plugin only when it equals its own `SPC_ABI`. Any change to the header that a plugin could notice changes the number, so build against the SDK bundle that matches the application release you target. The number restarted at 1 with SDK 1.0.0, and SDK 2.0.0 made it 2: a plugin built against an earlier bundle holds that bundle's number and is refused. `SPC_SDK_VERSION` (`speculor/version.h`) versions the C++ conveniences and the bundle; it does not decide whether a plugin loads.
 - **Nothing unwinds across it.** A slot returns to the engine, and a host function returns to the plugin. Catch your own exceptions, and in Rust your own panics, before a slot returns. The engine may contain one that escapes, as it may a fault ([Health and the Watchdog](#health-and-the-watchdog)), but a plugin cannot count on it.
 - **Strings and arrays by pointer.** Every string is nul-terminated `const char*`; those of the node info are never null (`""` when there is nothing to say). Every array comes with its count. Whoever makes a string or an array owns it, and each stays within the limits the header names.
 - **Stable numbers.** `SpcDataType` values are stored in projects and sessions, and the order of `SpcLicenseTier` is the licence gate. Neither is ever renumbered.
@@ -258,7 +259,7 @@ library loaded, abi checked
 | Call | Thread | Alongside |
 |---|---|---|
 | `info` | the loader, once, at discovery | nothing |
-| `start` | an engine thread, before the node's steps; given up on after 30 s | nothing of this instance |
+| `start` | an engine thread, before the node's steps; given up on after 30 s, or 5 s when the watchdog restarts the node | nothing of this instance |
 | `process`, `record_gpu` | the node's thread | `interrupt` only |
 | `params_changed` | the node's thread, between steps | `interrupt` only |
 | `ui_input` | the node's thread, between steps (the host queues it) | `interrupt` only |
@@ -293,9 +294,9 @@ Each function may be called only from where the header says. "Any plugin thread"
 | `emit_event_snapshot(host, &event, frame, x, y, w, h)` | The same, with a thumbnail cropped from a frame | `process`, `record_gpu`, `ui_input` |
 | `set_param(host, param, &value)` | Sets one of the plugin's own parameters | any plugin thread |
 | `set_param_view(host, param, &view)` | How a parameter presents while the instance lives | any plugin thread |
-| `display_size(host, &w, &h)` | The pixel size of the widget showing the node; non-zero when no widget shows it | any plugin thread |
+| `display_size(host, &w, &h)` | The pixel size of the widget showing the node; 0 x 0 when no widget shows it | any plugin thread |
 | `gpu(host)` | The device the host lends; null when the node's GPU is off | any plugin thread |
-| `gpu_frame(host, out, w, h, format)` | A GPU-resident output frame; null when the node's GPU is off or it has no Vulkan device | `process`, `record_gpu` |
+| `gpu_frame(host, out, w, h, format)` | A GPU-resident output frame; null when the node's GPU is off, it has no Vulkan device, or its GPU use is neither RECORDED nor OWN_SUBMIT | `process`, `record_gpu` |
 | `ensure_cpu_data(host, frame)` | Gives a GPU-resident frame its CPU pixels; non-zero when it cannot | `process`, `record_gpu` |
 | `gpu_buffer(host, handle, &buffer)` | The buffer behind a frame's `gpu_handle` | `process`, `record_gpu` |
 | `gpu_share_buffer(host, &buffer, cpu_copy)` | Offers a buffer of the plugin's own downstream; returns its handle | `process`, `record_gpu` |
@@ -337,7 +338,7 @@ SPC_PLUGIN_DESCRIPTOR(
 | Trait | Builder | Meaning |
 |---|---|---|
 | `SPC_NODE_RUN_ON_CHANGE` | `.run_on_change()` | Runs once, then again only when a parameter changes |
-| `SPC_NODE_SOURCE` | `.source()` | Its data comes from outside the pipeline: a device, a file, a network stream, a generator. A recording captures it, and replay feeds it from the session instead of running the node. A source without it is neither recorded nor replayed |
+| `SPC_NODE_SOURCE` | `.source()` | Its data comes from outside the pipeline: a device, a file, a network stream, a generator. A recording captures it, and replay feeds it from the session instead of running the node. A source without it is recorded only when the capture mode is Full, and a replay runs it live |
 | `SPC_NODE_LIVE_ONLY` | `.live_only()` | `process()` has an effect outside the pipeline that cannot be undone: network egress, a recorder, a service feed. Replay skips the node, so a session is never sent or recorded twice. Terminal sinks only |
 
 ### Ports
@@ -356,7 +357,7 @@ Inputs and outputs are numbered separately, each from zero in declaration order,
 
 Fields are `{id, type}` pairs: `{"x", SPC_FIELD_FLOAT}`. A table field is a fixed-size type: `SPC_FIELD_FLOAT`, `_FLOAT64`, `_INT8` to `_INT64`, `_UINT8` to `_UINT64`, `_BOOL`, `_DECIMAL`, or `_STRING32` / `_64` / `_128` / `_256`.
 
-An input declares every field it reads. A connection whose producer lacks a required field is refused; an optional field the producer lacks reads as missing.
+An input declares every field it reads. A connection whose producer lacks a required field is refused; an optional field the producer lacks reads as missing. A producer that declares no fields, because it decides its columns at run time, connects to any input, and a required field it lacks reads as missing too.
 
 Consume modes:
 
@@ -479,7 +480,7 @@ static int list_options(uint32_t param, const SpcValue* /*values*/, int refresh,
 ```
 
 - With `refresh` 0, answer from the last scan, and scan only if there has never been one. With `refresh` set, the user asked: look again.
-- `host` may be null. When it is not, no node runs, so only its `log` is for this call.
+- `host` may be null. When it is not, only its `log` is for this call.
 - `SPC_OK` with no call to `sink` means there is no option now. Any other result means the plugin could not look, and the options the host holds stand.
 - The declared options are a placeholder until the plugin has listed. A saved choice is restored by its id.
 
@@ -505,7 +506,7 @@ typedef struct {
 | Result | Value | Meaning |
 |---|---|---|
 | `SPC_OK` | 0 | Done |
-| `SPC_SKIP` | -6 | Nothing this time, not an error. No backoff; the engine calls again after a short poll |
+| `SPC_SKIP` | -6 | Nothing this time, not an error. No backoff; the engine calls a source again after a short poll, any other node with its next input |
 | `SPC_FAILED` | -1 | Failed. The engine backs off, from 50 ms up to 5 s; a parameter change retries at once |
 | `SPC_DEVICE_LOST` | -5 | The GPU is gone. No backoff: the watchdog takes over |
 | `SPC_INVALID` | -4 | Invalid argument or state |
@@ -528,7 +529,7 @@ From `process()`, every non-zero result other than `SPC_SKIP` and `SPC_DEVICE_LO
 | Scalar | `SPC_DATA_SCALAR` | by value | by value |
 | Control | `SPC_DATA_CONTROL` | commands through `host->control()`; replies come to `control_reply` | the host applies them: the plugin sees parameter changes |
 
-The engine refuses an output over its limit rather than copy it: a table over `SPC_TABLE_MAX_BYTES` (256 MiB), a JSON string over `SPC_JSON_MAX_BYTES` (16 MiB), a packet over `SPC_PACKET_MAX_BYTES` (64 MiB). A refused output counts as a delivery failure and is logged once per port.
+The engine refuses an output over its limit rather than copy it: a frame over 2 GiB, a table over `SPC_TABLE_MAX_BYTES` (256 MiB), a JSON string over `SPC_JSON_MAX_BYTES` (16 MiB), a packet over `SPC_PACKET_MAX_BYTES` (64 MiB). A refused output counts as a delivery failure and is logged once per port.
 
 ### Frames
 
@@ -693,7 +694,7 @@ while (const SpcTable* block = host->take_signal(host, IN_SIGNAL)) {
 
 - A block is valid until the next `take_signal` on the same port.
 - One thread at a time takes from a port: the node's own, or one the plugin owns, such as an audio device callback.
-- The host holds `SPC_SIGNAL_QUEUE_RECORDS` records per signal input. When a slower reader lets that fill, the block that does not fit is dropped whole.
+- The host holds `SPC_SIGNAL_QUEUE_RECORDS` records per signal input, in at most 1024 blocks. When a slower reader lets that fill, the block that does not fit is dropped whole.
 - A mono input (`{amplitude}`) can read a stereo output (`{amplitude, right}`): the input reads the fields it declares.
 
 ### JSON
@@ -710,7 +711,7 @@ step->outputs[OUT_META].json = &s->json;
 
 ### Packets
 
-`SpcPacket` carries a compressed bitstream captured before decoding, for recording or forwarding video without encoding it again. H.264 and HEVC payloads are Annex-B. `flags` marks keyframes (`SPC_PACKET_FLAG_KEYFRAME`), codec configuration (`_CONFIG`), timeline breaks (`_DISCONTINUITY`), audio (`_AUDIO`, with `sample_rate` and `channels`) and batched audio frames (`_BATCH`). After a gap a consumer discards packets until the next keyframe. The payload is the plugin's own and is copied; packet inputs are always FIFO.
+`SpcPacket` carries a compressed bitstream captured before decoding, for recording or forwarding video without encoding it again. H.264 and HEVC payloads are Annex-B. `flags` marks keyframes (`SPC_PACKET_FLAG_KEYFRAME`), codec configuration (`_CONFIG`), timeline breaks (`_DISCONTINUITY`), audio (`_AUDIO`, with `sample_rate` and `channels`) and batched audio frames (`_BATCH`). After a gap a consumer discards packets until the next keyframe. The payload is the plugin's own and is copied; a packet input left at the default consume mode is FIFO.
 
 ### Scalars
 
@@ -731,8 +732,8 @@ spc::ControlOut(host, OUT_CMD, 0).set_float("gain", 1.5f);
 
 - `kind` is `SPC_CONTROL_SET`, `_GET`, `_LIST` or `_PRESET`. Add `SPC_CONTROL_AS_USER` to a SET or PRESET that is the operator's own edit, made on the sender's panel: the project keeps it like a change made in Node Properties.
 - An ENUM is set by position (`choice.index`).
-- The host sends the commands once `process()` returns. Commands of one kind and request id made in one step travel and are answered together.
-- With `request_id` 0 a SET gets no reply. With another id the reply comes to the `control_reply` slot, on the node's thread between steps: `SpcControlReply` says, per parameter, whether the target took it (ACK), or holds the values and declarations asked for (VALUES). It is valid during the call only. `spc::control_ack_find(reply, name, &rc)` reads one ACK entry.
+- The host sends the commands once `process()` returns `SPC_OK`, and drops those of a step that returns anything else. Commands of one kind and request id made in one step travel and are answered together.
+- With `request_id` 0 a SET gets no reply, and a PRESET never gets one. Otherwise the reply comes to the `control_reply` slot, on the node's thread between steps: `SpcControlReply` says, per parameter, whether the target took it (ACK), or holds the values and declarations asked for (VALUES). It is valid during the call only. `spc::control_ack_find(reply, name, &rc)` reads one ACK entry.
 
 The target plugin does nothing to receive commands: the host applies them to its parameters, and it sees `params_changed`.
 
@@ -753,7 +754,7 @@ host->emit_event(host, &e);
 
 - `timestamp_ns` and `sequence` left 0 are stamped by the host: the clock's time and the sequence of the input being processed. A source sets the sequence of the frame the event is about.
 - `SPC_EVENT_HAS_REGION` with `x, y, w, h` (normalized) marks a region of the frame; `SPC_EVENT_HAS_GEO` with `lat, lon, alt` a place.
-- A string longer than its limit (`SPC_EVENT_LABEL_MAX`, `_DETAIL_MAX`, `_DATA_MAX`, nul included) is refused, not cut.
+- An event with a string longer than its limit (`SPC_EVENT_LABEL_MAX`, `_DETAIL_MAX`, `_DATA_MAX`, nul included) is refused whole; the string is not cut.
 - `emit_event_snapshot` also attaches a thumbnail: the host crops the normalized region from the frame's CPU pixels, scales and encodes it on a worker thread, and returns at once.
 
 ### UI input
@@ -804,6 +805,8 @@ static void ui_input(SpcPluginInstance* instance, const SpcUiInput* input)
 | `SPC_PARAM_ENUM_LABEL_MAX` / `SPC_PARAM_ENUM_ID_MAX` | 32 / 48 | an option's label / id |
 | `SPC_LIST_SCHEMA_MAX` | 4 | LIST parameters per node |
 | `SPC_LIST_COL_MAX` / `SPC_LIST_ROW_MAX` | 8 / 256 | columns / rows of a LIST |
+| `SPC_LIST_COL_NAME_MAX` | 32 | a LIST column's id, label and enum labels, nul included |
+| `SPC_LIST_COL_ENUM_MAX` / `SPC_LIST_CELL_STRING_MAX` | 8 / 64 | enum labels of a LIST column / a string cell, nul included |
 | `SPC_FIELD_NAME_MAX` | 64 | a field's id, nul included |
 | `SPC_SCHEMA_MAX_FIELDS` | 48 | fields per schema |
 | `SPC_TABLE_MAX_BYTES` | 256 MiB | one table |
@@ -915,7 +918,7 @@ static int record_gpu(SpcPluginInstance* instance, SpcStep* step, SpcGpuPass* pa
     const SpcFrame* in = in_data.frame;
 
     SpcFrame* out = host->frame(host, 0, in->width, in->height, SPC_PIXEL_FORMAT_GRAY8);
-    if (!out) return SPC_FAILED;
+    if (!out) return SPC_SKIP;
 
     SpcGpuEdgeBuffer ob = spc::acquire_ringed_output(
         pass, 0, out->width, out->height, out->stride, SPC_PIXEL_FORMAT_GRAY8,
@@ -967,6 +970,8 @@ The engine may run a GPU chain several frames deep (the GPU pipeline depth, a se
 - `spc::release_after_frame(pass, release, arg)`: calls `release(arg)` once every frame recorded so far has finished on the GPU, for what a frame used and the plugin is done with: a decoder's frame, buffers replaced on a resize.
 
 `pass` stays valid until `stop()` returns, so a plugin may keep it to call `release_after_frame` from `process()`.
+
+Work that others submit themselves is outside the engine's order: a decoder that still reads the picture a node converts, for one. When both follow a timeline semaphore, `spc::sync_timeline(pass, timeline)` puts the node's commands of this frame on it: they start once the semaphore's latest user is done, and signal it as soon as they have finished, whatever the rest of the chain still does. It returns false when the engine did not take the timeline, and the commands would then run unordered against its other users.
 
 ### OWN_SUBMIT and OWN_API
 
@@ -1164,6 +1169,7 @@ find_package(SpeculorSDK REQUIRED)
 include(PluginHelpers)      # spc_add_plugin(), spc_add_plugin_test(), spc_enable_gpu(), spc_add_gpu_shaders()
 include(CompilerWarnings)   # spc_set_warnings(), which spc_add_plugin() calls
 
+set(SPC_PLUGIN_OUTPUT_DIR "${CMAKE_BINARY_DIR}/plugins")   # where spc_add_plugin() puts the library
 spc_add_plugin(my_plugin SOURCES my_plugin.cpp)
 ```
 
@@ -1173,14 +1179,14 @@ Configure with `CMAKE_PREFIX_PATH` pointing at the extracted bundle:
 
 **Linux**
 ```bash
-cmake -B build -G Ninja \
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$HOME/speculor-sdk/SpeculorSDK-<version>-Linux-x86_64"
 cmake --build build
 ```
 
 **Windows** (Developer Command Prompt)
 ```powershell
-cmake -B build -G Ninja `
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
   -DCMAKE_PREFIX_PATH="C:\path\to\SpeculorSDK-<version>-Windows-x64"
 cmake --build build
 ```
@@ -1301,8 +1307,8 @@ plugin.stop();
 
 The engine watches every node for hangs and crashes, and treats every instance as replaceable:
 
-- **A crash** in a call into the plugin (a memory fault, an arithmetic fault, an illegal instruction) is caught and logged with the node's name, and the node is restarted with a new instance. An exception that escapes a call is logged the same way and counts as an error.
-- **A hang**: a `process()` that does not return within the node's timeout (10 s, or 30 s for sources and GPU nodes, by default) is abandoned. Its thread is left behind, and the node is restarted with a new instance.
+- **A crash** in a call into the plugin (a memory fault, an arithmetic fault, an illegal instruction) is caught and logged with the node's name, and the node is restarted with a new instance. A crash in `record_gpu` moves the node to its `process()` path instead, on the same instance. An exception that escapes a call is logged the same way and counts as an error.
+- **A hang**: when a `process()` does not return within the node's timeout (10 s, or 30 s for sources and GPU nodes, by default), the engine calls `interrupt()` and gives it 2 s more. If it returns, `stop()` follows; if not, the instance is abandoned with its thread, and gets no `stop()` while the step still runs. Either way the node is restarted with a new instance.
 - **The restart limit**: after a few restarts (3 by default) the node is disabled, and the nodes that depend on it with it. A GPU node out of restarts carries on on its CPU path instead: its `gpu()` is null from then on.
 - **Errors** returned by `process()` back off, from 50 ms up to 5 s. A parameter change retries at once.
 
@@ -1325,7 +1331,10 @@ The bundle ships these in `include/speculor_common/`; `spc_add_plugin()` puts th
 | `gpu/gpu_host.h` | The lent device (`context_from_host`), the buffer behind a GPU handle (`buffer_from_host`), shared buffers |
 | `gpu/gpu_pipeline_base.h` | `GpuPipelineBase`, a base for compute pipelines |
 | `gpu/gpu_utils.h`, `gpu/vulkan_context.h` | Buffer, staging and pipeline helpers, and the `VulkanContext` a plugin works through |
+| `gpu/frame_release.h` | `free_after_frames`, which frees a buffer replaced in `record_gpu` once no frame in flight uses it |
+| `gpu/nv12_rgb_pipeline.h`, `gpu/rgb_nv12_pipeline.h`, `gpu/crop_rotate_pipeline.h` | Compute pipelines ready to use: a decoded NV12 image to RGB24, RGB24 to NV12, and a region of a frame cut out and rotated |
 | `gpu/gpu_failure_tracker.h` | A default policy for GPU failures |
+| `gpu/gpu_engine_bridge.h`, `gpu/gpu_buffer_registry.h`, `gpu/gpu_output_handle.h`, `gpu/gpu_ring_output.h`, `gpu/gpu_submit_stats.h`, `gpu/display_scaler.h` | The host's side, for an executable that links `SpeculorSDK::speculor_gpu`; they do not compile in a plugin |
 | `spc_clock.h` | `spc::clock::now_utc_ns` / `now_mono_ns` / `get_time` / `discipline`, over the host's clock functions |
 | `spc_map_tiles.h` | Web-Mercator map tiles: projection, a memory and disk cache, and `spc::map::DownloadQueue` (needs OpenCV and `SpeculorSDK::spclib_http`) |
 | `draw/draw_list.h`, `draw/cpu_drawer.h`, `draw/gpu_drawer.h`, `draw/image.h` | Shapes, text and images drawn on CPU or GPU frames (`SpeculorSDK::speculor_draw`, [Drawing on Frames](#drawing-on-frames)) |
@@ -1343,7 +1352,7 @@ The SDK's headers are in `include/speculor/`:
 | Header | Purpose |
 |---|---|
 | `plugin.h` | The whole boundary, in C: `SpcPlugin` and `SPC_EXPORT_PLUGIN`, `SpcNodeInfo`, `SpcHost`, `SpcStep`, `SpcGpuPass`, the data types, results and limits, `SPC_ABI` |
-| `plugin_helpers.h` | The C++ conveniences in one include: the builder, the macros, the helpers below |
+| `plugin_helpers.h` | The C++ conveniences in one include: the builder, the macros, and the logging, input, output, parameter, control and decimal helpers |
 | `plugin_macros.h` | `SPC_PLUGIN_DESCRIPTOR`, `SPC_IF_VULKAN`, `SPC_EXPORT_PLUGIN_SLOTS` and the composition layer's macros |
 | `descriptor_builder.h` | `spc::DescriptorBuilder` |
 | `param_dispatch.h` | `spc::log_context`, `spc::ControlOut`, `spc::HostServices`, the ring call wrappers, `spc::params_by_name`, `spc::ParamRules` |
@@ -1353,9 +1362,14 @@ The SDK's headers are in `include/speculor/`:
 | `plugin_log.h` | `SpcLogContext`, `spc_log` and the `SPC_LOG_*` macros |
 | `decimal_helpers.h` | `SpcDecimal` construction and formatting |
 | `ring_buffer.h` | A lock-free single-producer, single-consumer ring buffer |
+| `param_carrier.h` | `SpcParameterDesc`, the C++ carrier of a parameter's declaration and value |
+| `control_msg_helpers.h` | `spc::json_escape`, and helpers that fill a host's control message |
 | `spclib_log_bridge.h` | Routes spclib's log to the node's |
+| `ffmpeg_log.h` | FFmpeg's one log callback, shared with the host and the other plugins (`SpeculorSDK::speculor_ffmpeg_log`): use it instead of `av_log_set_callback` |
 | `sdr_params.h`, `sdr_source_helpers.h` | Standard SDR parameter names, and helpers for SDR sources |
 | `geo_math.h`, `camera_params.h`, `astro_coords.h` | Geodesy, camera models and astronomical coordinates |
+| `descriptor_storage.h`, `param_host.h`, `signal_queue.h`, `control_msg.h` | The host's side of a node, for the engine and the test harness |
+| `cpu_floor.h` | The check that the processor has the features a build assumes, for executables (`SpeculorSDK::speculor_cpu_floor`) |
 | `version.h` | `SPC_SDK_VERSION` and its parts |
 
 ### SDR parameter names
