@@ -1269,7 +1269,7 @@ add_test(NAME conformance.my_plugin COMMAND my_plugin_tests $<TARGET_FILE:my_plu
 set_tests_properties(conformance.my_plugin PROPERTIES TIMEOUT 120)
 ```
 
-Each `PLUGINS` target is built first and passed to the test as `SPC_PLUGIN_<NAME>`, its path. A target that does not exist fails the configure. Run the tests with `ctest --test-dir build --output-on-failure`.
+Each `PLUGINS` target is built first and passed to the test as `SPC_PLUGIN_<NAME>`, its path. A target that does not exist fails the configure. Run the tests with `ctest --test-dir build --output-on-failure`. A plugin under test loads the libraries it links from the SDK, so first put the SDK's `bin` on `PATH` on Windows, or its `lib` on `LD_LIBRARY_PATH` on Linux.
 
 ### Beyond conformance
 
