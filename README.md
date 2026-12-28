@@ -27,11 +27,20 @@ Grab the bundle for your platform from the [**latest Release**](../../releases/l
 Each bundle is **fully self-contained**: the SDK headers and libraries plus every
 dependency (OpenCV, FFmpeg, Eigen, libjpeg-turbo, Blend2D, Vulkan loader +
 headers, glslangValidator) and a standalone CMake package config. You need
-nothing beyond a C++20 compiler and CMake 3.24+ — no vcpkg, no system packages.
+nothing beyond a C++20 compiler, CMake 3.24+ and Ninja — no vcpkg, and no system
+packages, except on Linux: a plugin that links `spclib` also needs `libva-dev`
+and `libdrm-dev`, and one that links `spclib_http` needs `libcurl4-openssl-dev`.
 
 The engine loads a plugin only when its ABI number (`SPC_ABI`) equals the
 engine's own, so build against the bundle that matches the application release
-you target. The release notes say when the number changes.
+you target:
+
+| Speculor | SDK | `SPC_ABI` |
+|----------|-----|-----------|
+| Releases after 0.33.0 | [2.0.0](../../releases/tag/v2.0.0) | 2 |
+| 0.32.0 and 0.33.0 | [1.2.0](../../releases/tag/v1.2.0) | 1 |
+
+The release notes say when the number changes.
 
 ## Quick start
 
@@ -41,11 +50,14 @@ you target. The release notes say when the number changes.
    ```cmake
    cmake_minimum_required(VERSION 3.24)
    project(my_plugin LANGUAGES CXX)
+   set(CMAKE_CXX_STANDARD 20)
+   set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
    find_package(SpeculorSDK REQUIRED)
    include(PluginHelpers)      # spc_add_plugin()
    include(CompilerWarnings)   # spc_set_warnings(), which spc_add_plugin calls
 
+   set(SPC_PLUGIN_OUTPUT_DIR "${CMAKE_BINARY_DIR}/plugins")   # where the library goes
    spc_add_plugin(my_plugin SOURCES my_plugin.cpp)
    ```
 
@@ -55,14 +67,15 @@ you target. The release notes say when the number changes.
 3. **Configure** with `CMAKE_PREFIX_PATH` set to the extracted folder:
 
    ```bash
-   cmake -B build -G Ninja -DCMAKE_PREFIX_PATH=/path/to/extracted/SpeculorSDK-<version>-<os>-<arch>
+   cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+     -DCMAKE_PREFIX_PATH=/path/to/extracted/SpeculorSDK-<version>-<os>-<arch>
    cmake --build build
    ```
 
 `spc_add_plugin()` (from the bundled `PluginHelpers.cmake`) builds a correctly
 configured plugin shared library — no prefix, hidden visibility, RPATH wired for
-the bundled dependencies. Drop the resulting library into the host application's
-plugin directory to load it.
+the bundled dependencies. Drop the library from `build/plugins/` into the host
+application's plugin directory to load it.
 
 A complete project to copy — plugin, CMakeLists and a conformance test — is in
 [`templates/standalone-plugin/`](https://github.com/speculor-app/speculor-plugin-examples/tree/main/templates/standalone-plugin),
@@ -131,22 +144,25 @@ spc_add_plugin(my_plugin SOURCES my_plugin.cpp)
 ```
 
 `speculor/plugin.h` is the whole boundary, in C11. `speculor/plugin_helpers.h`
-adds the C++ conveniences: the node info builder, the macros, logging, table
-and control helpers.
+adds the C++ conveniences: the node info builder, the macros, logging, input,
+output, parameter and control helpers.
 
 ## What's in the bundle
 
 | Component | Type | Description |
 |-----------|------|-------------|
 | **speculor_sdk** | Static library | The C++ conveniences a plugin links: node info builder, parameter and control helpers, table helpers, ring buffers |
+| **speculor_plugin_common** | Static library | The compiled part of the shared plugin headers (`metadata_helpers.h`); `spc_add_plugin()` links it |
 | **spclib** | Static library | Computer vision library (BGS, tracking, optical flow, video I/O) |
 | **spclib_http** | Static library | A small HTTP client (`spclib::http`) whose requests can be cancelled |
 | **speculor_draw** | Static library | Drawing on frames: shapes, text in three embedded typefaces, images and control panels, drawn by one compute pass on GPU frames or by Blend2D on CPU frames |
 | **speculor_gpu_plugin** | Static library | The Vulkan helpers a GPU plugin links (`spc_enable_gpu()`): pipeline base, dispatch, staging and barrier helpers, working on the device the host lends |
 | **speculor_gpu** | Shared library | The host side of the GPU helpers, for executables such as test runners |
+| **speculor_ffmpeg_log** | Shared library | FFmpeg's one log callback, shared by the host and its plugins |
+| **speculor_cpu_floor** | Shared library, static on Linux (x64 only) | The check that the processor has the features a build assumes, for executables |
 | **SDK headers** | Headers | The plugin boundary (`plugin.h`) and the C++ conveniences (`include/speculor/`) |
 | **Shared plugin headers** | Headers | Plugin-side utilities (`include/speculor_common/`): GPU helpers, the shared clock, the OpenCV bridge, drawing and control panels (`draw/`), map tiles, the test harness |
-| **CMake helpers** | Build tools | `spc_add_plugin()`, `spc_add_plugin_test()`, `spc_enable_gpu()`, `spc_add_gpu_shaders()`, `embed_spirv.cmake` |
+| **CMake helpers** | Build tools | `spc_add_plugin()`, `spc_add_plugin_test()`, `spc_enable_gpu()`, `spc_add_gpu_shaders()`, `spc_set_warnings()`, `embed_spirv.cmake` |
 | **glslangValidator** | Tool | GLSL to SPIR-V compiler for GPU plugin shaders |
 
 ### SDK headers
@@ -166,7 +182,14 @@ The public API lives in `include/speculor/`:
 | `plugin_log.h` | `SPC_LOG_*` macros |
 | `decimal_helpers.h` | Exact decimals (`SpcDecimal`) |
 | `ring_buffer.h` | Lock-free single-producer, single-consumer ring buffer |
-| `sdr_params.h` | Standard SDR parameter names |
+| `param_carrier.h` | `SpcParameterDesc`, the C++ carrier of a parameter's declaration and value |
+| `control_msg_helpers.h` | `spc::json_escape`, and helpers that fill a host's control message |
+| `spclib_log_bridge.h` | Routes spclib's log to the node's |
+| `ffmpeg_log.h` | FFmpeg's log callback, shared with the host and the other plugins |
+| `sdr_params.h`, `sdr_source_helpers.h` | Standard SDR parameter names, and helpers for SDR sources |
+| `geo_math.h`, `camera_params.h`, `astro_coords.h` | Geodesy, camera models and astronomical coordinates |
+| `descriptor_storage.h`, `param_host.h`, `signal_queue.h`, `control_msg.h` | The host's side of a node, for the engine and for test hosts |
+| `cpu_floor.h` | The processor check of `speculor_cpu_floor` |
 | `version.h` | SDK version macros |
 
 ### Data types
@@ -187,12 +210,13 @@ Pixel formats: `GRAY8`, `RGB24`, `BGR24`, `RGBA32`, `NV12`, `FLOAT32`, `GRAY16`,
 
 | Module | Description |
 |--------|-------------|
-| **bgs** | Background subtraction: MOG2, SubSENSE, ViBe, Weighted Moving Variance |
+| **bgs** | Background subtraction: MOG2, Weighted Moving Variance |
 | **blobs** | Connected component blob detection |
 | **flow** | Optical flow computation (Horn-Schunck) |
 | **sort** | Multi-object tracking (SORT algorithm) |
-| **video** | Video I/O via FFmpeg (reader/writer with metadata) |
-| **utils** | PID controller, JPEG compression, profiling |
+| **video** | Video I/O via FFmpeg (reader/writer with metadata, and a muxer for packets already encoded) |
+| **instruments** | A phone's sensor readings: camera attitude, magnetic declination, sound spectrum and level, and what a reading means in words |
+| **utils** | JPEG compression, auto exposure, auto white balance, the log sink |
 
 ## ABI rules
 
@@ -225,8 +249,9 @@ options per ENUM parameter.
 | `SPC_NODE_SOURCE` | `.source()` | The data comes from outside the pipeline (a device, a file, a network stream, a generator). A recording captures it, and replay feeds it from the session. |
 | `SPC_NODE_LIVE_ONLY` | `.live_only()` | `process()` has an effect outside the pipeline that cannot be undone (a recorder, network egress, a service feed). Replay skips the node, so a recorded session is never sent again. **Terminal sinks only.** |
 
-A source without `SPC_NODE_SOURCE` is neither recorded nor replayed, and a live
-sink without `SPC_NODE_LIVE_ONLY` sends its data again on every replay.
+A source without `SPC_NODE_SOURCE` is recorded only when the capture mode is Full,
+and a replay runs it live instead of feeding it from the session. A live sink
+without `SPC_NODE_LIVE_ONLY` sends its data again on every replay.
 
 ### GPU plugins
 
@@ -260,7 +285,7 @@ the plugin, for the teardown.
 - [speculor-plugin-examples](https://github.com/speculor-app/speculor-plugin-examples)
   — a [standalone project template](https://github.com/speculor-app/speculor-plugin-examples/tree/main/templates/standalone-plugin)
   to copy, plus 13 example plugins (sources, filters, a Vulkan compute shader,
-  an FFT spectrometer). All of them run the SDK's conformance checks in CI
+  an FFT audio analyzer). All of them run the SDK's conformance checks in CI
   against the latest published bundle, so they are verified to load and honour
   the ABI, not merely to compile.
 - Site · <https://speculor.app> · Docs · <https://speculor.app/docs> ·
