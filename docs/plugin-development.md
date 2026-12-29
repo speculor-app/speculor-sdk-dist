@@ -2,7 +2,7 @@
 
 A Speculor plugin is a shared library (`.dll` / `.so`) that exports one C object, `spc_plugin`. The host finds plugins in its plugin directory at run time, so a plugin is built on its own and dropped in.
 
-This guide describes SDK 2.0.0, whose plugin ABI number is `SPC_ABI` 2. A plugin built with it loads in the Speculor releases after 0.33.0. For Speculor 0.32.0 and 0.33.0, build with [SDK 1.2.0](https://github.com/speculor-app/speculor-sdk-dist/releases/tag/v1.2.0), whose number is 1; this guide holds for it too, except `spc::sync_timeline`, which came with 2.0.0. You need:
+This guide describes the 2.x SDK, whose plugin ABI number is `SPC_ABI` 2. A plugin built with it loads in the Speculor releases after 0.33.0. For Speculor 0.32.0 and 0.33.0, build with [SDK 1.2.0](https://github.com/speculor-app/speculor-sdk-dist/releases/tag/v1.2.0), whose number is 1; this guide holds for it too, except `spc::sync_timeline`, which came with 2.0.0. You need:
 
 - A C++20 compiler (MSVC 19.30+, GCC 13+, Clang 15+) for the SDK's C++ conveniences, or a C11 compiler for a plugin written against the C header alone.
 - CMake 3.24+, and Ninja, which the commands here use.
