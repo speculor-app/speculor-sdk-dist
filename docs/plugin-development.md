@@ -424,7 +424,7 @@ static void params_changed(SpcPluginInstance* instance, const SpcValue* values,
 }
 ```
 
-- **`start()` and `params_changed()` get the same array**: one value per declared parameter, in declaration order. Bit `i` of `changed` is set for each value that differs from what the instance last had. A TRIGGER's bit is set in the one call it fired in.
+- **`start()` and `params_changed()` get the same array**: one value per declared parameter, in declaration order. Bit `i` of `changed` is set for each parameter that was set since `start()` or the last call, also to the value it already had. A TRIGGER's bit is set in the one call it fired in.
 - **`params_changed` runs on the node's thread, between steps**, so the plugin reads its values without a lock. A plugin that only reads its parameters in `start()` leaves the slot out; a change then takes effect on the next run.
 - **Values live during the call.** Copy a STRING, TEXT or LIST you keep.
 - **An ENUM restored by id** that is not among the options has the position one past the last option.
