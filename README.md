@@ -37,7 +37,7 @@ you target:
 
 | Speculor | SDK | `SPC_ABI` |
 |----------|-----|-----------|
-| Releases after 0.33.0 | [2.0.0](../../releases/tag/v2.0.0) | 2 |
+| Releases after 0.33.0 | [the latest 2.x](../../releases/latest) | 2 |
 | 0.32.0 and 0.33.0 | [1.2.0](../../releases/tag/v1.2.0) | 1 |
 
 The release notes say when the number changes.
